@@ -7,21 +7,65 @@ Dialog {
     id: loginDialog
     title: isLoginMode ? qsTr("Login") : qsTr("Register")
     modal: true
-    standardButtons: Dialog.NoButton // 移除标准按钮，使用自定义按钮
+    standardButtons: Dialog.NoButton
     anchors.centerIn: parent
     width: 300
 
-    property bool isLoginMode: true // 初始为登录模式
+    property bool isLoginMode: true
     property alias username: usernameField.text
     property alias password: passwordField.text
     property alias email: emailField.text
     property alias confirmPassword: confirmPasswordField.text
 
-    // login signal
+    // 登录响应信号
     signal loginResponseReceived(variant response, bool isSuccess, string message)
-
     // 注册响应信号
     signal registerResponseReceived(variant response, bool isSuccess, string message, string username)
+
+    // 连接到 HttpManager 的信号
+    Connections {
+        target: httpManager
+        
+        function onLoginResponse(response, success, message) {
+            busyIndicator.visible = false
+            submitButton.enabled = true
+            
+            if (success) {
+                console.log("Login successful:", message)
+                loginDialog.loginResponseReceived(response, true, message)
+                successTimer.start()
+            } else {
+                errorLabel.text = message || qsTr("Login failed")
+                loginDialog.loginResponseReceived(response, false, message)
+            }
+        }
+        
+        function onRegisterResponse(response, success, message) {
+            busyIndicator.visible = false
+            submitButton.enabled = true
+            
+            if (success) {
+                console.log("Registration successful:", message)
+                loginDialog.registerResponseReceived(response, true, message, usernameField.text)
+                // 切换到登录模式
+                isLoginMode = true
+                errorLabel.text = qsTr("Registration successful! Please login.")
+                errorLabel.color = Material.Green
+            } else {
+                errorLabel.text = message || qsTr("Registration failed")
+                errorLabel.color = Material.Red
+                loginDialog.registerResponseReceived(response, false, message, "")
+            }
+        }
+    }
+
+    Timer {
+        id: successTimer
+        interval: 1000
+        onTriggered: {
+            loginDialog.accept()
+        }
+    }
 
     ColumnLayout {
         width: parent.width
@@ -32,6 +76,7 @@ Dialog {
             placeholderText: qsTr("Username")
             Layout.fillWidth: true
             focus: true
+            text: "sidtian" // 默认值，方便测试
         }
 
         TextField {
@@ -39,6 +84,12 @@ Dialog {
             placeholderText: qsTr("Password")
             Layout.fillWidth: true
             echoMode: TextInput.Password
+            text: "20020606" // 默认值，方便测试
+            onAccepted: {
+                if (isLoginMode) {
+                    handleSubmit()
+                }
+            }
         }
 
         TextField {
@@ -46,14 +97,19 @@ Dialog {
             placeholderText: qsTr("Confirm Password")
             Layout.fillWidth: true
             echoMode: TextInput.Password
-            visible: !isLoginMode // 仅在注册模式显示
+            visible: !isLoginMode
+            onAccepted: {
+                if (!isLoginMode) {
+                    handleSubmit()
+                }
+            }
         }
 
         TextField {
             id: emailField
-            placeholderText: qsTr("email address")
+            placeholderText: qsTr("Email address")
             Layout.fillWidth: true
-             visible: !isLoginMode
+            visible: !isLoginMode
         }
 
         Label {
@@ -63,174 +119,128 @@ Dialog {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             visible: text !== ""
+            wrapMode: Text.Wrap
+        }
+
+        BusyIndicator {
+            id: busyIndicator
+            Layout.alignment: Qt.AlignHCenter
+            visible: false
+            running: visible
         }
 
         Button {
-            text: isLoginMode ? qsTr("Switch to Register") : qsTr(
-                                    "Switch to Login")
+            text: isLoginMode ? qsTr("Switch to Register") : qsTr("Switch to Login")
             Layout.fillWidth: true
             flat: true
             onClicked: {
                 isLoginMode = !isLoginMode
-                usernameField.text = "sidtian"
-                passwordField.text = "20020606"
+                // 清空表单
+                if (!isLoginMode) {
+                    usernameField.text = ""
+                    passwordField.text = ""
+                } else {
+                    usernameField.text = "sidtian"
+                    passwordField.text = "20020606"
+                }
                 confirmPasswordField.text = ""
+                emailField.text = ""
                 errorLabel.text = ""
             }
         }
 
-        // 自定义 Submit 按钮
         Button {
-            text: isLoginMode ? qsTr("Submit") : qsTr("Register")
+            id: submitButton
+            text: isLoginMode ? qsTr("Login") : qsTr("Register")
             Layout.fillWidth: true
             highlighted: true
             Material.accent: Material.primary
             onClicked: {
-                // 手动验证和处理（不自动关闭对话框）
                 handleSubmit()
             }
         }
 
         Button {
-            text: "cancel"
+            text: qsTr("Cancel")
             Layout.fillWidth: true
-            highlighted: true
-            Material.accent: Material.primary
             onClicked: {
                 handleCancel()
             }
         }
     }
 
-    // 自定义提交处理函数
+    // 提交处理函数
     function handleSubmit() {
         errorLabel.text = ""
+        errorLabel.color = Material.Red
+        
         if (isLoginMode) {
-            // 登录逻辑
+            // 登录验证
             if (usernameField.text === "" || passwordField.text === "") {
                 errorLabel.text = qsTr("Username and password are required")
                 return
-                // 不发送请求，不关闭
             }
-
-            var xhr = new XMLHttpRequest()
-            xhr.onreadystatechange = function () {
-                if (xhr.readyState === XMLHttpRequest.DONE) {
-                    if (xhr.status === 200) {
-                        try {
-
-                            // onLoginResponseReceived(response, isSuccess, message)
-                            var response = JSON.parse(xhr.responseText)
-                            // for (let key in response)
-                                // if (response.hasOwnProperty(key))
-                                //     // 过滤继承属性
-                                //     console.log(`${key}: ${response[key]}`)
-
-
-                            loginDialog.loginResponseReceived(
-                                        response, response.code === 1,
-                                        response.message)
-                            successTimer.start() // 延迟关闭
-                        } catch (e) {
-                            console.error("Failed to parse response:", e)
-                            loginDialog.loginResponseReceived({
-                                                                  "username": "",
-                                                                  "role": "visitor",
-                                                                  "userId": ""
-                                                              }, false,
-                                                              "Invalid response format")
-                        }
-                    } else {
-                        console.error("Login request failed:", xhr.status,
-                                      xhr.responseText)
-                        loginDialog.loginResponseReceived({
-                                                              "username": "",
-                                                              "role": "visitor",
-                                                              "userId": ""
-                                                          }, false,
-                                                          "Incorrect username or password")
-                    }
-                }
-            }
-            xhr.open("POST", "http://sidtian.com:3000/login")
-            xhr.setRequestHeader("Content-Type", "application/json")
-            var data = JSON.stringify({
-                                          "username": usernameField.text,
-                                          "password": passwordField.text
-                                      })
-            xhr.send(data)
-            console.log("Sending login request for username:",
-                        usernameField.text)
+            
+            // 显示加载指示器
+            busyIndicator.visible = true
+            submitButton.enabled = false
+            
+            // 使用 HttpManager 发送登录请求
+            httpManager.login(usernameField.text, passwordField.text)
+            
         } else {
-            // 注册逻辑
+            // 注册验证
+            if (usernameField.text === "" || passwordField.text === "" || 
+                confirmPasswordField.text === "" || emailField.text === "") {
+                errorLabel.text = qsTr("All fields are required")
+                return
+            }
+            
             if (passwordField.text !== confirmPasswordField.text) {
                 errorLabel.text = qsTr("Passwords do not match")
                 return
-                // 不发送请求，不关闭
             }
-            if (usernameField.text === "" || passwordField.text === "" || email === "") {
-                errorLabel.text = qsTr("incomplete field, please check")
+            
+            if (!validateEmail(emailField.text)) {
+                errorLabel.text = qsTr("Invalid email address")
                 return
-                // 不发送请求，不关闭
             }
-
-            var regXhr = new XMLHttpRequest()
-            regXhr.onreadystatechange = function () {
-                if (regXhr.readyState === XMLHttpRequest.DONE) {
-                    if (regXhr.status === 200 || regXhr.status === 201) {
-                        try {
-                            var response = JSON.parse(regXhr.responseText)
-                            // 发出信号给 Main.qml 处理
-                            loginDialog.registerResponseReceived(
-                                        response, response.code === 1,
-                                        response.message,
-                                        response.username || usernameField.text)
-                            console.log("Registration response received:",
-                                        response)
-                            successTimer.start() // 延迟关闭
-                        } catch (e) {
-                            console.error("Failed to parse response:", e)
-                            loginDialog.registerResponseReceived(
-                                        null, false,
-                                        "Invalid response format", "")
-                        }
-                    } else {
-                        console.error("Registration request failed:",
-                                      regXhr.status, regXhr.responseText)
-                        loginDialog.registerResponseReceived(null, false,
-                                                             "Network error",
-                                                             "")
-                    }
-                }
-            }
-            regXhr.open("POST", "http://sidtian.com:3000/register")
-            regXhr.setRequestHeader("Content-Type", "application/json")
-            var regData = JSON.stringify({
-                                             "username": usernameField.text,
-                                             "password": passwordField.text,
-                                             "email": emailField.text
-                                         })
-            regXhr.send(regData)
-            console.log("Sending registration request for username:",
-                        usernameField.text)
+            
+            // 显示加载指示器
+            busyIndicator.visible = true
+            submitButton.enabled = false
+            
+            // 使用 HttpManager 发送注册请求
+            httpManager.register_(usernameField.text, passwordField.text, emailField.text)
         }
     }
 
-    // 定时器：显示成功消息后关闭对话框
-    Timer {
-        id: successTimer
-        interval: 1500 // 1.5 秒后关闭
-        repeat: false
-        onTriggered: {
-            loginDialog.close()
-        }
-    }
-
+    // 取消处理函数
     function handleCancel() {
+        // 重置表单
         usernameField.text = ""
         passwordField.text = ""
         confirmPasswordField.text = ""
+        emailField.text = ""
         errorLabel.text = ""
-        loginDialog.close()
+        busyIndicator.visible = false
+        submitButton.enabled = true
+        
+        // 关闭对话框
+        loginDialog.reject()
+    }
+
+    // 邮箱验证函数
+    function validateEmail(email) {
+        var re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+        return re.test(email)
+    }
+
+    // 对话框打开时重置状态
+    onOpened: {
+        errorLabel.text = ""
+        busyIndicator.visible = false
+        submitButton.enabled = true
+        usernameField.forceActiveFocus()
     }
 }

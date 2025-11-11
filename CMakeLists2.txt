@@ -1,0 +1,71 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(Forum VERSION 0.1 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Quick QuickControls2 Network)
+
+qt_standard_project_setup(REQUIRES 6.8)
+
+# 添加可执行文件
+qt_add_executable(appForum
+    main.cpp
+    httpmanager.cpp
+    httpmanager.h
+)
+
+# 添加 QML 模块
+qt_add_qml_module(appForum
+    URI Forum
+    VERSION 1.0
+    QML_FILES
+        Main.qml
+        LoginDialog.qml
+        NewPostDialog.qml
+        PostDetails.qml
+        UserDetail.qml
+)
+
+# 添加资源文件
+qt_add_resources(appForum "qml"
+    PREFIX "/"
+    FILES
+        Main.qml
+        LoginDialog.qml
+        NewPostDialog.qml
+        PostDetails.qml
+        UserDetail.qml
+)
+
+# Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
+# If you are developing for iOS or macOS you should consider setting an
+# explicit, fixed bundle identifier manually though.
+set_target_properties(appForum PROPERTIES
+#    MACOSX_BUNDLE_GUI_IDENTIFIER com.example.appForum
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+    MACOSX_BUNDLE TRUE
+    WIN32_EXECUTABLE TRUE
+)
+
+# 链接 Qt 库
+target_link_libraries(appForum 
+    PRIVATE 
+    Qt6::Core 
+    Qt6::Quick 
+    Qt6::QuickControls2 
+    Qt6::Network
+)
+
+# 如果需要额外的包含目录
+target_include_directories(appForum PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+include(GNUInstallDirs)
+install(TARGETS appForum
+    BUNDLE DESTINATION .
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)

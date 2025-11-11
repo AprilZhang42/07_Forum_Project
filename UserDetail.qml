@@ -7,6 +7,67 @@ Page {
     id: userDetailPage
     Material.background: "#F5F7FA"
 
+    Connections {
+        target: httpManager
+
+        function onPostCreated(success, message) {
+                if (success && rootwindow.currentUser === targetUsername) {
+                    console.log("Refreshing user details for:", targetUsername)
+                    loadUserDetails(targetUsername)
+                }
+            }
+
+        // 加载用户详情成功
+        function onUserDetailsLoaded(user) {
+            currentUsername = user.username
+            lastOnlineTime = user.lastOnlineTime || "Unknown"
+            isFollowing = user.isFollowing || false
+
+            userPostsModel.clear()
+            if (user.posts && user.posts.length > 0) {
+                for (var i = 0; i < user.posts.length; i++) {
+                    userPostsModel.append({
+                        title: user.posts[i].title,
+                        author: user.posts[i].author,
+                        content: user.posts[i].content,
+                        timestamp: user.posts[i].timestamp,
+                        star: user.posts[i].star,
+                        comments: user.posts[i].comments
+                    })
+                }
+            }
+
+            console.log("User details loaded:", currentUsername)
+        }
+
+        // 关注/取关成功
+        function onFollowStatusChanged(success, message, newStatus) {
+            if (success) {
+                isFollowing = newStatus
+                promptDialog.show(
+                    qsTr(newStatus ? "Followed" : "Unfollowed"),
+                    message,
+                    null
+                )
+                console.log("Follow status updated:", newStatus)
+            } else {
+                promptDialog.show(qsTr("Error"), message, null)
+            }
+        }
+
+        // 网络错误
+        function onRequestError(endpoint, error, statusCode) {
+            if (endpoint.includes("/user_detail")) {
+                promptDialog.show(qsTr("Error"), qsTr("Failed to load user details: ") + error, null)
+            } else if (endpoint.includes("/follow")) {
+                promptDialog.show(qsTr("Error"), qsTr("Follow request failed: ") + error, null)
+            } else if (endpoint.includes("/unfollow")) {
+                promptDialog.show(qsTr("Error"), qsTr("Unfollow request failed: ") + error, null)
+            }
+        }
+    }
+
+
     // 从导航传递的目标用户名（例如 stackView.push 时传递）
     property string targetUsername: "Sid" // 默认 Sid，可从参数动态设置
 
@@ -15,116 +76,135 @@ Page {
     property string lastOnlineTime: ""
     property bool isFollowing: false // 初始未关注
 
-    // 新函数：发送 follow/unfollow 请求
+
     function followUser(followAction) {
         var action = followAction ? "follow" : "unfollow"
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function() {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status === 200) {
-                    try {
-                        var response = JSON.parse(xhr.responseText)
-                        if (response.code === 1) {
-                            isFollowing = followAction // 更新状态
-                            promptDialog.show(
-                                qsTr(action.charAt(0).toUpperCase() + action.slice(1) + " Success"),
-                                response.message,
-                                null
-                            )
-                        } else {
-                            console.error(action + " failed:", response.message)
-                            promptDialog.show(
-                                qsTr(action.charAt(0).toUpperCase() + action.slice(1) + " Failed"),
-                                response.message,
-                                null
-                            )
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse response:", e)
-                        promptDialog.show(
-                            qsTr("Error"),
-                            qsTr("Invalid response format"),
-                            null
-                        )
-                    }
-                } else {
-                    console.error(action + " request failed:", xhr.status)
-                    promptDialog.show(
-                        qsTr(action.charAt(0).toUpperCase() + action.slice(1) + " Failed"),
-                        qsTr("Network error"),
-                        null
-                    )
-                }
-            }
+        console.log("Sending", action, "request via HttpManager for:", currentUsername)
+
+        if (followAction) {
+            httpManager.followUser(currentUsername)
+        } else {
+            httpManager.unfollowUser(currentUsername)
         }
-        var url = "http://sidtian.com:3000/" + action // 假设 unfollow 接口为 /unfollow
-        xhr.open("POST", url)
-        xhr.setRequestHeader("Content-Type", "application/json")
-        var data = JSON.stringify({
-            username: currentUsername // 跟随的用户
-        })
-        xhr.send(data)
-        console.log("Sending " + action + " request for user:", currentUsername)
     }
 
-    // 新函数：加载用户详情（POST 请求）
+
+    // // 新函数：发送 follow/unfollow 请求
+    // function followUser(followAction) {
+    //     var action = followAction ? "follow" : "unfollow"
+    //     var xhr = new XMLHttpRequest()
+    //     xhr.onreadystatechange = function() {
+    //         if (xhr.readyState === XMLHttpRequest.DONE) {
+    //             if (xhr.status === 200) {
+    //                 try {
+    //                     var response = JSON.parse(xhr.responseText)
+    //                     if (response.code === 1) {
+    //                         isFollowing = followAction // 更新状态
+    //                         promptDialog.show(
+    //                             qsTr(action.charAt(0).toUpperCase() + action.slice(1) + " Success"),
+    //                             response.message,
+    //                             null
+    //                         )
+    //                     } else {
+    //                         console.error(action + " failed:", response.message)
+    //                         promptDialog.show(
+    //                             qsTr(action.charAt(0).toUpperCase() + action.slice(1) + " Failed"),
+    //                             response.message,
+    //                             null
+    //                         )
+    //                     }
+    //                 } catch (e) {
+    //                     console.error("Failed to parse response:", e)
+    //                     promptDialog.show(
+    //                         qsTr("Error"),
+    //                         qsTr("Invalid response format"),
+    //                         null
+    //                     )
+    //                 }
+    //             } else {
+    //                 console.error(action + " request failed:", xhr.status)
+    //                 promptDialog.show(
+    //                     qsTr(action.charAt(0).toUpperCase() + action.slice(1) + " Failed"),
+    //                     qsTr("Network error"),
+    //                     null
+    //                 )
+    //             }
+    //         }
+    //     }
+    //     var url = "http://sidtian.com:3000/" + action // 假设 unfollow 接口为 /unfollow
+    //     xhr.open("POST", url)
+    //     xhr.setRequestHeader("Content-Type", "application/json")
+    //     var data = JSON.stringify({
+    //         username: currentUsername // 跟随的用户
+    //     })
+    //     xhr.send(data)
+    //     console.log("Sending " + action + " request for user:", currentUsername)
+    // }
+
     function loadUserDetails(targetUsername) {
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status === 200) {
-                    try {
-                        var response = JSON.parse(xhr.responseText)
-                        // 更新用户信息
-                        currentUsername = response.username || targetUsername
-                        lastOnlineTime = response.lastOnlineTime || "Unknown"
-                        isFollowing = response.isFollowing
-                        // 清空并填充帖子
-                        userPostsModel.clear()
-                        if (response.posts && response.posts.length > 0) {
-                            for (var i = 0; i < response.posts.length; i++) {
-                                userPostsModel.append({
-                                    "title": response.posts[i].title,
-                                    "author": response.posts[i].author,
-                                    "content": response.posts[i].content,
-                                    "timestamp": response.posts[i].timestamp,
-                                    "star": response.posts[i].star,
-                                    "comments": response.posts[i].comments
-                                })
-                            }
-                            console.log("Loaded", response.posts.length, "posts for user:", currentUsername)
-                        } else {
-                            console.log("No posts found for user:", currentUsername)
-                        }
-                        // 强制刷新 ListView
-                        userPostList.forceLayout()
-                    } catch (e) {
-                        console.error("Failed to parse user detail response:", e)
-                        promptDialog.show(
-                            qsTr("Error"), qsTr("Failed to load user details: Invalid data format"),
-                            null
-                        )
-                    }
-                } else {
-                    console.error("Failed to fetch user details:", xhr.status, xhr.responseText)
-                    promptDialog.show(
-                        qsTr("Error"), qsTr("Failed to load user details: ") + (xhr.responseText || "Network error"),
-                        null
-                    )
-                }
-            }
-        }
-        var url = "http://sidtian.com:3000/user_detail"
-        xhr.open("POST", url)
-        xhr.setRequestHeader("Content-Type", "application/json")
-        var currentUserName = rootwindow.isLoggedIn ? rootwindow.currentUser : "" // 根据登录状态设置
-        var data = JSON.stringify({
-            currentUsername: currentUserName,
-            targetUsername: targetUsername
-        })
-        xhr.send(data)
-        console.log("Fetching user details from:", url, "Current user:", currentUserName, "Target:", targetUsername)
+        console.log("Fetching user details via HttpManager for:", targetUsername)
+        httpManager.getUserDetails(targetUsername)
     }
+
+
+    // // 新函数：加载用户详情（POST 请求）
+    // function loadUserDetails(targetUsername) {
+    //     var xhr = new XMLHttpRequest()
+    //     xhr.onreadystatechange = function () {
+    //         if (xhr.readyState === XMLHttpRequest.DONE) {
+    //             if (xhr.status === 200) {
+    //                 try {
+    //                     var response = JSON.parse(xhr.responseText)
+    //                     // 更新用户信息
+    //                     currentUsername = response.username || targetUsername
+    //                     lastOnlineTime = response.lastOnlineTime || "Unknown"
+    //                     isFollowing = response.isFollowing
+    //                     // 清空并填充帖子
+    //                     userPostsModel.clear()
+    //                     if (response.posts && response.posts.length > 0) {
+    //                         for (var i = 0; i < response.posts.length; i++) {
+    //                             userPostsModel.append({
+    //                                 "title": response.posts[i].title,
+    //                                 "author": response.posts[i].author,
+    //                                 "content": response.posts[i].content,
+    //                                 "timestamp": response.posts[i].timestamp,
+    //                                 "star": response.posts[i].star,
+    //                                 "comments": response.posts[i].comments
+    //                             })
+    //                         }
+    //                         console.log("Loaded", response.posts.length, "posts for user:", currentUsername)
+    //                     } else {
+    //                         console.log("No posts found for user:", currentUsername)
+    //                     }
+    //                     // 强制刷新 ListView
+    //                     userPostList.forceLayout()
+    //                 } catch (e) {
+    //                     console.error("Failed to parse user detail response:", e)
+    //                     promptDialog.show(
+    //                         qsTr("Error"), qsTr("Failed to load user details: Invalid data format"),
+    //                         null
+    //                     )
+    //                 }
+    //             } else {
+    //                 console.error("Failed to fetch user details:", xhr.status, xhr.responseText)
+    //                 promptDialog.show(
+    //                     qsTr("Error"), qsTr("Failed to load user details: ") + (xhr.responseText || "Network error"),
+    //                     null
+    //                 )
+    //             }
+    //         }
+    //     }
+    //     var url = "http://sidtian.com:3000/user_detail"
+    //     xhr.open("POST", url)
+    //     xhr.setRequestHeader("Content-Type", "application/json")
+    //     var currentUserName = rootwindow.isLoggedIn ? rootwindow.currentUser : "" // 根据登录状态设置
+    //     var data = JSON.stringify({
+    //         currentUsername: currentUserName,
+    //         targetUsername: targetUsername
+    //     })
+    //     xhr.send(data)
+    //     console.log("Fetching user details from:", url, "Current user:", currentUserName, "Target:", targetUsername)
+    // }
 
     // 用户帖子模型
     ListModel {

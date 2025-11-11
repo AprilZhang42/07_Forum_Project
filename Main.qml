@@ -8,27 +8,127 @@ ApplicationWindow {
     visible: true
     width: 800
     height: 600
-    maximumWidth: 2400 // 设置窗口最大宽度
-    minimumWidth: 600 // 可选：设置最小宽度
+    maximumWidth: 2400
+    minimumWidth: 600
     title: qsTr("Forum App")
 
     Material.theme: Material.Light
-    Material.primary: "#409EFF" // Element UI 主色调（蓝色）
-    Material.accent: "#66B1FF" // 稍浅的蓝色，用于高亮
-    Material.background: "#F5F7FA" // Element UI 浅灰背景
+    Material.primary: "#409EFF"
+    Material.accent: "#66B1FF"
+    Material.background: "#F5F7FA"
 
     property string currentUser: ""
     property string userId: ""
     property string userRole: "visitor"
     property bool isLoggedIn: false
-    property int selectedChannelId: 1 // 默认 channel ID
-    property bool isLocked: false // 帖子锁定状态，从 model 获取
+    property int selectedChannelId: 1
+    property bool isLocked: false
 
     // Channel 数据模型
     ListModel {
         id: channelModel
     }
 
+    // 帖子数据模型
+    ListModel {
+        id: postModel
+    }
+
+    // 连接到 httpManager 的信号
+    Connections {
+        target: httpManager
+
+        // 处理频道数据加载
+        function onChannelsLoaded(channels) {
+            channelModel.clear()
+            for (var i = 0; i < channels.length; i++) {
+                channelModel.append(channels[i])
+            }
+            console.log("Loaded", channels.length, "channels")
+        }
+
+        // 处理帖子数据加载
+        function onPostsLoaded(posts) {
+            postModel.clear()
+            for (var i = 0; i < posts.length; i++) {
+                var post = posts[i]
+                postModel.append({
+                    id: post.id,
+                    title: post.title,
+                    content: post.content,
+                    author: post.author,
+                    authorId: post.authorId,
+                    createdAt: post.createdAt,
+                    replyCount: post.replyCount || 0,
+                    locked: post.locked || false,
+                    channelId: post.channelId
+                })
+            }
+            console.log("Loaded", posts.length, "posts")
+        }
+
+        // 处理创建帖子的响应
+        function onPostCreated(success, message) {
+            console.log("onPostCreated fired, success:", success)
+            if (success) {
+                promptDialog.show(qsTr("Success"),
+                                  message || qsTr("Post created successfully"), function() {
+                    console.log("Refreshing posts for channel:", selectedChannelId)
+                    httpManager.getPosts(selectedChannelId)  // ✅ 改为小写
+                })
+            } else {
+                promptDialog.show(qsTr("Error"),
+                                  message || qsTr("Failed to create post"), null)
+            }
+        }
+
+        // 处理通用请求错误
+        function onRequestError(endpoint, error, statusCode) {
+            console.error("Request error:", endpoint, error, statusCode)
+            if (statusCode === 401) {
+                // Token 过期或无效，需要重新登录
+                isLoggedIn = false
+                currentUser = ""
+                userId = ""
+                userRole = "visitor"
+                httpManager.clearAuthToken()  // ✅ 改为小写
+
+                promptDialog.show(qsTr("Authentication Error"),
+                                qsTr("Your session has expired. Please login again."),
+                                function() {
+                                    loginDialog.open()
+                                })
+            }
+        }
+
+        // 处理加载状态变化
+        function onIsLoadingChanged() {
+            // 可以在这里显示/隐藏全局加载指示器
+            loadingOverlay.visible = httpManager.isLoading  // ✅ 改为小写
+        }
+    }
+
+    // 全局加载遮罩
+    Rectangle {
+        id: loadingOverlay
+        anchors.fill: parent
+        color: "#80000000"
+        visible: false
+        z: 1000
+
+        BusyIndicator {
+            anchors.centerIn: parent
+            running: parent.visible
+            Material.accent: Material.primary
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            // 阻止点击穿透
+        }
+    }
+
+    // 提示对话框
     Dialog {
         id: promptDialog
         modal: true
@@ -54,10 +154,6 @@ ApplicationWindow {
             }
         }
 
-        onOpened: {
-
-        }
-
         onAccepted: {
             if (onAcceptedCallback) {
                 onAcceptedCallback()
@@ -72,11 +168,6 @@ ApplicationWindow {
         }
     }
 
-    // 帖子数据模型
-    ListModel {
-        id: postModel
-    }
-
     LoginDialog {
         id: loginDialog
         onAccepted: {
@@ -88,718 +179,321 @@ ApplicationWindow {
 
     NewPostDialog {
         id: newPostDialog
+        // 使用 httpManager 创建帖子
+        onAccepted: {
+            if (title && content) {
+                httpManager.createPost(title, content, selectedChannelId)
+            }
+        }
     }
 
+    // 登录响应处理
     Connections {
         target: loginDialog
         function onLoginResponseReceived(response, isSuccess, message) {
-            // console.log("isSuccess: " + isSuccess)
             if (isSuccess) {
-                // 登录成功：更新状态并显示弹窗
-                // for (let key in response)
-                //   if (response.hasOwnProperty(key))   // 过滤继承属性
-                //     console.log(`${key}: ${response[key]}`);
-
-
+                // 更新用户信息
+                currentUser = response.username || ""
+                userId = response.userId || response.id || ""
+                userRole = response.role || "user"
                 isLoggedIn = true
-                currentUser = response.username
-                userRole = response.role
-                userId = response.userId
-                // console.log("Login successful, user:", username,
-                //             "Message:", message, ", userId: ",userId)
-                promptDialog.show(qsTr("Login Success"), qsTr(
-                                      "Welcome, ") + response.username + "! " + message,
-                                  function () {
-                                      loginDialog.close()
-                                  } // 关闭登录对话框
-                                  )
-                loadChannels()
-            } else {
-                // 登录失败：显示错误弹窗
-                isLoggedIn = false
-                console.log("Login error:", message)
-                promptDialog.show(qsTr("Login Failed"), message, null)
+
+                // 显示欢迎消息
+                promptDialog.show(qsTr("Welcome"),
+                                qsTr("Welcome back, %1!").arg(currentUser),
+                                null)
+
+                // 加载初始数据
+                loadInitialData()
             }
         }
+
         function onRegisterResponseReceived(response, isSuccess, message, username) {
             if (isSuccess) {
-                // 注册成功：显示弹窗，并切换到登录模式
-                console.log("Registration successful, username:", username,
-                            "Message:", message)
-                promptDialog.show(qsTr("Register Success"),
-                                  qsTr("Registration successful! ") + message
-                                  + ". Please login with " + username + ".",
-                                  function () {
-                                      loginDialog.isLoginMode = true // 切换到登录模式
-                                      loginDialog.username = username // 预填用户名                            loginDialog.open()  // 重新打开登录对话框
-                                  })
-            } else {
-                // 注册失败：显示错误弹窗
-                console.log("Registration error:", message)
-                promptDialog.show(qsTr("Register Failed"), message, null)
-            }
-        }
-    }
-
-    // 页面进入时发送网络请求获取数据
-    Component.onCompleted: {
-        loadChannels()
-    }
-
-    // 加载 channels 函数（优化版）
-    function loadChannels() {
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status === 200) {
-                    try {
-                        var channels = JSON.parse(xhr.responseText)
-                        channelModel.clear()
-                        for (var i = 0; i < channels.length; i++) {
-                            channelModel.append({
-                                                    "id": channels[i].id,
-                                                    "name": channels[i].name
-                                                })
-                        }
-                        if (channelModel.count > 0) {
-                            // selectedChannelId = channelModel.get(
-                            //             0).id // 默认选中第一个
-                            selectedChannelId = 1
-                            loadPosts(selectedChannelId) // 重新加载帖子
-                        } else {
-                            postModel.clear()
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse channels:", e)
-                        promptDialog.show(qsTr("Error"),
-                                          qsTr("Failed to load channels"), null)
-                        postModel.clear() // 清空帖子
-                    }
-                } else {
-                    console.error("Failed to load channels:", xhr.status,
-                                  xhr.responseText)
-                    promptDialog.show(
-                                qsTr("Error"),
-                                qsTr("Failed to load channels: Network error"),
+                promptDialog.show(qsTr("Success"),
+                                qsTr("Registration successful! Please login with your credentials."),
                                 null)
-                    postModel.clear()
-                }
             }
         }
-        xhr.open("GET", "http://sidtian.com:3000/channels") // 假设 API 端点
-        xhr.setRequestHeader("Content-Type", "application/json")
-        xhr.send()
-        // console.log("Fetching channels from API...")
-    }
-    // 加载帖子函数（基于 channelId）
-    function loadPosts(channelId) {
-        // loadingIndicator.running = true
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                // loadingIndicator.running = false
-                if (xhr.status === 200) {
-                    try {
-                        var posts = JSON.parse(xhr.responseText)
-                        postModel.clear()
-                        for (var i = 0; i < posts.length; i++) {
-                            postModel.append({
-                                                 "title": posts[i].title,
-                                                 "author": posts[i].author,
-                                                 "content": posts[i].content,
-                                                 "timestamp": posts[i].timestamp,
-                                                 "star": posts[i].star,
-                                                 "comments": posts[i].comments,
-                                                 "isLocked": posts[i].isLocked,
-                                                 "postId": posts[i].postId
-                                             })
-                        }
-                        // console.log("Loaded", posts.length,
-                        //             "posts for channel", channelId)
-                        if (userRole !== "admin") {
-                            // 逆序遍历以避免索引变化问题
-                            for (var j = postModel.count - 1; j >= 0; j--) {
-                                if (postModel.get(j).isLocked) {
-                                    postModel.remove(j, 1) // 移除锁定帖子
-                                }
-                            }
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse posts:", e)
-                        promptDialog.show(qsTr("Error"),
-                                          qsTr("Failed to load posts"), null)
-                    }
-                } else {
-                    console.error("Failed to load posts:", xhr.status)
-                    promptDialog.show(
-                                qsTr("Error"),
-                                qsTr("Failed to load posts: Network error"),
-                                null)
-                }
-            }
-        }
-        var url = "http://sidtian.com:3000/get_posts?channelId=" + channelId
-        xhr.open("GET", url)
-        xhr.send()
-        // console.log("Fetching posts for channel:", channelId)
-    }
-    // 搜索函数（在 ApplicationWindow 或 mainPage 作用域中定义）
-    function performSearch() {
-        if (searchField.text === "") {
-            promptDialog.show(qsTr("Search Error"),
-                              qsTr("Please enter a search keyword."), null)
-            return
-        }
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status === 200) {
-                    try {
-                        var response = JSON.parse(xhr.responseText)
-                        postModel.clear()
-                        // 处理直接返回数组的情况（服务器 res.send(array) 会产生 JSON 数组）
-                        var searchResults = []
-                        if (Array.isArray(response)) {
-                            searchResults = response
-                        } else {
-                            searchResults = response.results
-                                    || response.posts || []
-                        }
-                        if (searchResults.length > 0) {
-                            for (var i = 0; i < searchResults.length; i++) {
-                                postModel.append({
-                                                     "title": searchResults[i].title,
-                                                     "author": searchResults[i].author,
-                                                     "content": searchResults[i].content,
-                                                     "timestamp": searchResults[i].timestamp,
-                                                     "star": searchResults[i].star,
-                                                     "comments": searchResults[i].comments,
-                                                     "channel": searchResults[i].channel
-                                                     || "General"
-                                                 })
-                            }
-                            console.log("Search found", searchResults.length,
-                                        "posts for:", searchField.text)
-                        } else {
-                            console.log("No results for:", searchField.text)
-                            postModel.clear()
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse search response:", e)
-                        promptDialog.show(
-                                    qsTr("Search Error"),
-                                    qsTr("Failed to load search results."),
-                                    null)
-                    }
-                } else {
-                    console.error("Search request failed:", xhr.status)
-                    promptDialog.show(qsTr("Search Error"),
-                                      qsTr("Failed to search: Network error"),
-                                      null)
-                }
-            }
-        }
-        var url = "http://sidtian.com:3000/search" // POST URL
-        xhr.open("POST", url)
-        xhr.setRequestHeader("Content-Type", "application/json")
-        // 发送查询作为 JSON body
-        xhr.send(JSON.stringify({
-                                    "query": searchField.text
-                                }))
-        console.log("Searching for:", searchField.text)
-    }
-    // 定义函数：切换帖子锁定状态并发送请求
-    function togglePostLock(postIndex, currentIsLocked, postId, currentUsername) {
-        // 乐观更新：立即切换状态
-        postModel.setProperty(postIndex, "isLocked", !currentIsLocked)
-
-        // 发送 API 请求
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status === 200) {
-                    try {
-                        var response = JSON.parse(xhr.responseText)
-                        if (response.code === 1) {
-
-                            // console.log("Lock status updated:", response.message)
-                            // loadChannels() // 刷新频道和帖子
-                        } else {
-                            console.error("Lock update failed:",
-                                          response.message)
-                            // 回滚状态
-                            postModel.setProperty(postIndex, "isLocked",
-                                                  currentIsLocked)
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse lock response:", e)
-                        // 回滚状态
-                        postModel.setProperty(postIndex, "isLocked",
-                                              currentIsLocked)
-                    }
-                } else {
-                    console.error("Lock request failed:", xhr.status)
-                    // 回滚状态
-                    postModel.setProperty(postIndex, "isLocked",
-                                          currentIsLocked)
-                }
-            }
-        }
-        xhr.open("POST", "http://sidtian.com:3000/lock_post") // 假设锁定接口
-        xhr.setRequestHeader("Content-Type", "application/json")
-        var lockData = JSON.stringify({
-                                          "postId": postId,
-                                          "isLocked": !currentIsLocked,
-                                          "username": currentUser,
-                                          "userId": userId
-                                      })
-        xhr.send(lockData)
-    }
-    // 新增函数：加入选中频道
-    function joinSelectedChannel() {
-        // 假设当前选中 channel，或动态获取
-        if (selectedChannelId === 0) {
-            promptDialog.show(qsTr("Error"),
-                              qsTr("Please select a channel first"), null)
-            return
-        }
-
-        // 发送加入频道请求
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status === 200) {
-                    try {
-                        var response = JSON.parse(xhr.responseText)
-                        if (response.code === 1) {
-                            console.log("Joined channel:", response.message)
-                            promptDialog.show(qsTr("Success"),
-                                              response.message, null)
-                            // 可选：更新 UI 或刷新列表
-                        } else {
-                            console.error("Join failed:", response.message)
-                            promptDialog.show(qsTr("Error"),
-                                              response.message, null)
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse join response:", e)
-                        promptDialog.show(qsTr("Error"),
-                                          "Invalid response", null)
-                    }
-                } else {
-                    console.error("Join request failed:", xhr.status)
-                    promptDialog.show(qsTr("Error"), "Network error", null)
-                }
-            }
-        }
-        xhr.open("POST", "http://sidtian.com:3000/join_channel")
-        xhr.setRequestHeader("Content-Type", "application/json")
-        var joinData = JSON.stringify({
-                                          "username": currentUser || "",
-                                          "userId": userId,
-                                          "channelId": selectedChannelId // 频道 ID
-                                      })
-        xhr.send(joinData)
-        console.log("Joining channel ID:", selectedChannelId)
     }
 
-    StackView {
-        id: stackView
+    // 主界面布局
+    RowLayout {
         anchors.fill: parent
-        initialItem: mainPage
+        spacing: 0
 
-        pushEnter: Transition {
-            PropertyAnimation {
-                property: "x"
-                from: stackView.width
-                to: 0
-                duration: 200
-            }
-        }
-
-        popExit: Transition {
-            PropertyAnimation {
-                property: "x"
-                from: 0
-                to: stackView.width
-                duration: 200
-            }
-        }
-
+        // 侧边栏 - 频道列表
         Rectangle {
-            id: mainPage
-            anchors.centerIn: parent
-            width: Math.min(parent.width, 1000) // 主页面内容最大宽度
-            height: parent.height
-            color: Material.background
+            Layout.preferredWidth: 200
+            Layout.fillHeight: true
+            color: "#FFFFFF"
+            border.color: "#E4E7ED"
+            border.width: 1
 
             ColumnLayout {
                 anchors.fill: parent
+                spacing: 0
 
-                // header
-                ToolBar {
+                // 频道标题
+                Rectangle {
                     Layout.fillWidth: true
-                    Material.elevation: 4
-                    z: 10
-                    background: Rectangle {
-                        color: Material.primary // 使用 Element UI 蓝色
-                        radius: 4 // 轻微圆角
-                    }
+                    Layout.preferredHeight: 50
+                    color: Material.primary
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-
-                        Label {
-                            text: qsTr("Forum")
-                            font.pixelSize: 22 // 更大字体
-                            font.bold: true
-                            color: "#FFFFFF" // 白色文字，与蓝色背景对比
-                        }
-
-                        Label {
-                            text: userRole
-                            font.pixelSize: 14 // 更大字体
-                            font.bold: true
-                            color: "#FFFFFF" // 白色文字，与蓝色背景对比
-                        }
-
-                        // 搜索框
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 5
-
-                            TextField {
-                                id: searchField
-                                placeholderText: qsTr("Search posts...")
-                                Layout.fillWidth: true
-                                font.pixelSize: 14
-                                Material.accent: "#FFFFFF"
-                                background: Rectangle {
-                                    color: "transparent"
-                                    border.color: "#FFFFFF"
-                                    border.width: 1
-                                    radius: 4
-                                }
-                                Keys.onReturnPressed: performSearch(
-                                                          ) // Enter 键搜索
-                            }
-
-                            Button {
-                                text: qsTr("Search")
-                                flat: true
-                                Material.foreground: "#FFFFFF"
-                                // Material.background: Qt.lighter(
-                                //                          Material.primary, 1.2)
-                                onClicked: performSearch()
-                            }
-                        }
-
-                        ToolButton {
-                            text: qsTr("user detail")
-                            flat: true
-                            Material.foreground: "#FFFFFF"
-                            visible: isLoggedIn
-                            Material.background: Qt.lighter(Material.primary,
-                                                            1.2)
-                            onClicked: {
-                                stackView.push("qrc:/UserDetail.qml", {
-                                                   "currentUsername": currentUser,
-                                                   "userId": userId
-                                               }) // 传递用户名
-                            }
-                        }
-
-                        ToolButton {
-                            text: qsTr("New Post")
-                            flat: true
-                            Material.foreground: "#FFFFFF" // 白色文字
-                            Material.background: Qt.lighter(Material.primary,
-                                                            1.2)
-                            onClicked: {
-                                // if (isLoggedIn) {
-                                if (isLoggedIn) {
-                                    newPostDialog.open()
-                                } else {
-                                    promptDialog.show(
-                                                qsTr("Login Required"), qsTr(
-                                                    "You must log in to create a new post."),
-                                                function () {
-                                                    loginDialog.open()
-                                                })
-                                }
-                            }
-                        }
-
-                        ToolButton {
-                            text: isLoggedIn ? qsTr("Logout") : qsTr("Login")
-                            flat: true
-                            Material.foreground: "#FFFFFF"
-                            Material.background: Qt.lighter(Material.primary,
-                                                            1.2)
-                            onClicked: {
-                                loginDialog.username = ""
-                                loginDialog.password = ""
-                                loginDialog.confirmPassword = ""
-                                if (isLoggedIn) {
-                                    currentUser = "" // 清空用户
-                                    userRole = "visitor"
-                                    userId = ""
-                                    selectedChannelId = 0 // 重置 channel ID
-                                    isLoggedIn = false
-                                    loadChannels()
-                                    postList.forceLayout()
-                                    channelList.forceLayout()
-                                } else {
-                                    loginDialog.open()
-                                }
-                            }
-                        }
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("Channels")
+                        color: "white"
+                        font.bold: true
+                        font.pixelSize: 16
                     }
                 }
 
+                // 频道列表
                 ListView {
-                    id: postList
+                    id: channelListView
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    model: postModel
-                    clip: true
-                    spacing: 12 // 增加卡片间距
-                    visible: !loadingIndicator.visible.running
+                    model: channelModel
+                    delegate: ItemDelegate {
+                        width: parent.width
+                        height: 48
 
-                    // visible: false
-                    delegate: Rectangle {
-                        width: postList.width
-                        height: 140 // 增加高度以容纳新字段
-                        // anchors.horizontalCenter: parent.horizontalCenter
-                        radius: 10 // 更大圆角
-                        Material.elevation: mouseArea.containsMouse ? 6 : 3 // 悬停时增加阴影
-                        // color: model.isLocked ? Material.Red : "#FFFFFF" // locked 时红色背景
-                        border.color: model.isLocked ? "#FF0000" : "#E0E0E0" // locked 时红色边框
-                        border.width: model.isLocked ? 2 : 1 // locked 时加粗边框
-
-                        // 鼠标交互
-                        MouseArea {
-                            id: mouseArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: {
-                                console.log("Navigating to post:", title)
-                                stackView.push("qrc:/PostDetails.qml", {
-                                    postData: {
-                                        title: model.title,
-                                        author: model.author,
-                                        content: model.content,
-                                        timestamp: model.timestamp,
-                                        star: model.star,
-                                        comments: model.comments,
-                                        postId: model.postId // 新增 postId
-                                    }
-                                })
-                            }
-                        }
-
-                        // 主布局
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 16 // 增加内边距
-                            spacing: 8
-                            Material.accent: model.isLocked ? "#D32F2F" : Material.primaryTextColor // 锁定时红色
-
-                            // 标题 + Lock 按钮
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
-
-                                Label {
-                                    text: model.title
-                                    font.pixelSize: 20 // 更大字体
-                                    font.bold: true
-                                    color: Material.primaryTextColor
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.Wrap
-                                    maximumLineCount: 1
-                                    elide: Text.ElideRight
-                                }
-
-                                // Lock 按钮（仅 admin 可见）
-                                Button {
-                                    id: lockButton
-                                    text: model.isLocked ? qsTr(
-                                                               "Unlock") : qsTr(
-                                                               "Lock")
-                                    flat: true
-                                    Material.accent: Material.Red // 红色主题，突出锁定
-                                    visible: userRole === "admin" // 仅 admin 可见
-
-                                    onClicked: {
-                                        togglePostLock(
-                                                    index, model.isLocked,
-                                                    model.postId,
-                                                    currentUser) // 传入 index 和 model 数据
-                                    }
-                                }
-                            }
-
-                            // 作者和时间（始终可见）
-                            Label {
-                                text: qsTr("By ") + model.author + " | " + model.timestamp
-                                font.pixelSize: 12
-                                color: Material.secondaryTextColor
-                                Layout.fillWidth: true
-                            }
-
-                            // 内容（根据锁定状态和用户角色控制可见性）
-                            Label {
-                                font.pixelSize: 14
-                                color: Material.primaryTextColor
-                                Layout.fillWidth: true
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                                visible: true // 始终可见，但文本动态变化
-                            }
-
-                            // Star 和 Comments（仅锁定时对 admin 显示，或始终显示）
-                            RowLayout {
-                                spacing: 16
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignLeft
-
-                                Label {
-                                    text: "★ " + model.star // 使用 Unicode 星号
-                                    font.pixelSize: 12
-                                    color: Material.accent // 使用主题高亮色
-                                }
-
-                                Label {
-                                    text: "💬 " + model.comments // 使用 Unicode 消息图标
-                                    font.pixelSize: 12
-                                    color: Material.accent
-                                }
-                            }
-                        }
-
-                        // 悬停动画
-                        Behavior on Material.elevation {
-                            NumberAnimation {
-                                duration: 200
-                                easing.type: Easing.InOutQuad
-                            }
-                        }
-                    }
-
-                    // 滚动条美化
-                    ScrollBar.vertical: ScrollBar {
-                        active: true
-                        width: 8
                         background: Rectangle {
-                            color: Qt.lighter(Material.primary, 1.8)
-                            radius: 4
-                        }
-                        contentItem: Rectangle {
-                            color: Material.primary
-                            radius: 4
-                        }
-                    }
-                }
+                            color: selectedChannelId === model.id ? "#ECF5FF" : "transparent"
 
-                // 加载指示
-                BusyIndicator {
-                    id: loadingIndicator
-                    Layout.alignment: Qt.AlignCenter
-                    Layout.preferredHeight: 50
-                    Layout.preferredWidth: 50
-                    running: false // 初始停止
-                    visible: running // 初始隐藏
-                    z: 2 // 确保在上层
-                }
-            }
-
-            // 左侧浮动 channels 列表
-            Rectangle {
-                id: channels
-                x: -100
-                y: parent.height / 2 - height / 2
-                width: 100 // 固定宽度
-                height: parent.height / 2
-                color: "#f0f0f0"
-                border.color: "#ccc"
-                border.width: 1
-                z: 1 // 确保浮动在主页面上方
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    spacing: 5
-
-                    // Channels ListView
-                    ListView {
-                        id: channelList
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true // 占据剩余空间
-                        model: channelModel
-                        spacing: 5
-                        clip: true
-
-                        delegate: Button {
-                            id: channelButton
-                            height: 40
-                            text: model.name
-                            flat: true
-                            Material.background: model.id === selectedChannelId ? Material.primary : "transparent"
-                            Material.foreground: model.id === selectedChannelId ? "#FFFFFF" : Material.primaryTextColor
-                            font.pixelSize: 12 // 较小字体以适应宽度
-
-                            // 这里可以进行channel修改
-                            // 自定义 contentItem 以支持省略号
-                            // contentItem: Text {
-                            //     text: parent.text
-                            //     font: parent.font
-                            //     color: parent.Material.foreground
-                            //     horizontalAlignment: Text.AlignHCenter
-                            //     verticalAlignment: Text.AlignVCenter
-                            //     elide: Text.ElideRight // 使用...省略过长文本
-                            //     maximumLineCount: 1 // 单行显示
-                            // }
-
-                            onClicked: {
-                                selectedChannelId = model.id
-                                loadPosts(selectedChannelId) // 调用加载帖子函数
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                width: parent.width
+                                height: 1
+                                color: "#E4E7ED"
                             }
                         }
 
-                        ScrollBar.vertical: ScrollBar {
-                            active: true
-                            width: 4
-                            background: Rectangle {
-                                color: "#ccc"
-                                radius: 2
+                        Row {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 8
+
+                            Label {
+                                text: "#"
+                                color: "#909399"
                             }
-                            contentItem: Rectangle {
-                                color: Material.primary
-                                radius: 2
+
+                            Label {
+                                text: model.name || ""
+                                color: selectedChannelId === model.id ? Material.primary : "#303133"
                             }
                         }
-                    }
-
-                    // Join Channel 按钮（在 ListView 下面）
-                    Button {
-                        id: joinChannelButton
-                        text: qsTr("Join Channel")
-                        flat: true
-                        Material.background: Material.primary
-                        Material.foreground: "#FFFFFF"
-                        font.pixelSize: 12
-                        height: 40
-                        width: parent.width - 10
 
                         onClicked: {
-                            joinSelectedChannel()
+                            selectedChannelId = model.id
+                            httpManager.getPosts(model.id)  // ✅ 改为小写
                         }
+                    }
+                }
+
+                // 刷新按钮
+                Button {
+                    Layout.fillWidth: true
+                    Layout.margins: 10
+                    text: qsTr("Refresh Channels")
+                    onClicked: {
+                        httpManager.getChannels()  // ✅ 改为小写
                     }
                 }
             }
         }
+
+        // 主内容区域
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: "#F5F7FA"
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 20
+                spacing: 10
+
+                // 顶部工具栏
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 40
+
+                    Label {
+                        text: isLoggedIn ? qsTr("Welcome, %1").arg(currentUser) : qsTr("Not logged in")
+                        font.pixelSize: 14
+                        color: "#606266"
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Button {
+                        text: qsTr("New Post")
+                        visible: isLoggedIn
+                        highlighted: true
+                        onClicked: newPostDialog.open()
+                    }
+
+                    Button {
+                        text: isLoggedIn ? qsTr("Logout") : qsTr("Login")
+                        onClicked: {
+                            if (isLoggedIn) {
+                                // 登出
+                                isLoggedIn = false
+                                currentUser = ""
+                                userId = ""
+                                userRole = "visitor"
+                                httpManager.clearAuthToken()  // ✅ 改为小写
+                                postModel.clear()
+                                promptDialog.show(qsTr("Logged Out"),
+                                                qsTr("You have been logged out successfully."),
+                                                null)
+                            } else {
+                                // 打开登录对话框
+                                loginDialog.open()
+                            }
+                        }
+                    }
+                }
+
+                // 帖子列表
+                ListView {
+                    id: postListView
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    model: postModel
+                    spacing: 10
+                    clip: true
+
+                    delegate: Rectangle {
+                        width: postListView.width
+                        height: 100
+                        color: "white"
+                        radius: 4
+                        border.color: model.locked ? "#F56C6C" : "#E4E7ED"
+                        border.width: 1
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                // 打开帖子详情
+                                // 这里可以加载 PostDetails.qml
+                                httpManager.getPostDetails(model.id)
+                            }
+                        }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true
+
+                                Label {
+                                    text: model.title || ""
+                                    font.bold: true
+                                    font.pixelSize: 16
+                                    color: "#303133"
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    text: model.locked ? qsTr("[Locked]") : ""
+                                    color: "#F56C6C"
+                                    font.pixelSize: 12
+                                    visible: model.locked
+                                }
+                            }
+
+                            Label {
+                                text: (model.content || "").substring(0, 100) + "..."
+                                color: "#606266"
+                                font.pixelSize: 14
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                wrapMode: Text.WordWrap
+                                maximumLineCount: 2
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+
+                                Label {
+                                    text: qsTr("By %1").arg(model.author || "Unknown")
+                                    color: "#909399"
+                                    font.pixelSize: 12
+                                }
+
+                                Label {
+                                    text: " • "
+                                    color: "#909399"
+                                    font.pixelSize: 12
+                                }
+
+                                Label {
+                                    text: formatDate(model.createdAt)
+                                    color: "#909399"
+                                    font.pixelSize: 12
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Label {
+                                    text: qsTr("%1 replies").arg(model.replyCount || 0)
+                                    color: "#909399"
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+                    }
+
+                    // 空状态提示
+                    Label {
+                        anchors.centerIn: parent
+                        text: qsTr("No posts in this channel")
+                        color: "#909399"
+                        font.pixelSize: 16
+                        visible: postModel.count === 0 && !httpManager.isLoading  // ✅ 改为小写
+                    }
+                }
+            }
+        }
+    }
+
+    // 辅助函数
+    function formatDate(dateString) {
+        if (!dateString) return ""
+        var date = new Date(dateString)
+        return Qt.formatDateTime(date, "yyyy-MM-dd hh:mm")
+    }
+
+    function loadInitialData() {
+        // 加载频道列表
+        httpManager.getChannels()
+        // 加载默认频道的帖子
+        httpManager.getPosts(selectedChannelId)
+    }
+
+    function loadPosts(channelId) {
+        httpManager.getPosts(channelId)  // ✅ 改为小写
+    }
+
+    // 应用启动时的初始化
+    Component.onCompleted: {
+        // 设置 API 地址（如果需要动态配置）
+        // httpManager.setBaseUrl("http://your-api-server.com/api")
+
+        // 检查是否有保存的 token（自动登录）
+        // 这部分逻辑可以在 C++ 中实现
+
+        console.log("Testing HTTP...")
+
+        // 加载频道列表
+        httpManager.getChannels()  // ✅ 只保留一个调用，删除重复的
     }
 }

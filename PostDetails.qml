@@ -8,6 +8,55 @@ Page {
     Material.background: "#F5F7FA"
     height: 200
 
+    Connections {
+        target: httpManager
+
+        // 加载帖子详情
+        function onPostDetailsLoaded(post) {
+            postData.title = post.title
+            postData.author = post.author
+            postData.content = post.content
+            postData.timestamp = post.timestamp
+            postData.star = post.star
+            postData.comments = post.replies ? post.replies.length : 0
+            commentModel.clear()
+            if (post.replies) {
+                for (var i = 0; i < post.replies.length; i++) {
+                    commentModel.append({
+                        author: post.replies[i].author,
+                        content: post.replies[i].content,
+                        timestamp: post.replies[i].timestamp
+                    })
+                }
+            }
+            console.log("Post details loaded:", post.title)
+        }
+
+        // 评论创建后
+        function onReplyCreated(success, message) {
+            if (success) {
+                console.log("Reply created:", message)
+                httpManager.getPostDetails(postData.postId) // 自动刷新评论
+                commentField.text = ""
+                promptDialog.show(qsTr("Success"), qsTr("Message sent successfully!"), null)
+            } else {
+                console.log("Reply failed:", message)
+                promptDialog.show(qsTr("Error"), qsTr("Failed to send message: ") + message, null)
+            }
+        }
+
+        // 网络错误
+        function onRequestError(endpoint, error, statusCode) {
+            if (endpoint.includes("/posts/details")) {
+                promptDialog.show(qsTr("Error"), qsTr("Failed to load post: ") + error, null)
+            }
+            if (endpoint.includes("/reply")) {
+                promptDialog.show(qsTr("Error"), qsTr("Failed to send message: ") + error, null)
+            }
+        }
+    }
+
+
     // 帖子数据属性（包括 postId）
     property var postData: ({
                                 "title": "",
@@ -125,75 +174,91 @@ Page {
 
     function send_message() {
         if (rootwindow.userId === "") {
-            promptDialog.show(qsTr("Error"),
-                              qsTr("Login to send message"), null)
+            promptDialog.show(qsTr("Error"), qsTr("Login to send message"), null)
             return
         }
 
         if (commentField.text === "") {
-            promptDialog.show(qsTr("Error"),
-                              qsTr("Message cannot be empty."), null)
+            promptDialog.show(qsTr("Error"), qsTr("Message cannot be empty."), null)
             return
         }
 
-        // 发送 POST 请求到 /message
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            console.log("Response status:", xhr.status)
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                console.log("Raw response:", xhr.responseText) // 调试：打印原始响应
-                if (xhr.status === 200) {
-                    try {
-                        var response = JSON.parse(xhr.responseText)
-                        if (response.code === 1) {
-                            // console.log("Message sent:", response.message)
-                            // 添加到本地列表
-                            commentModel.append({
-                                                    "author": rootwindow.currentUser,
-                                                    "content": commentField.text,
-                                                    "timestamp": response.timestamp
-                                                })
-                            // 更新评论计数（动态计算）
-                            postData.comments = commentModel.count
-                            console.log(postData.comments)
-                            commentField.text = ""
-                            promptDialog.show(
-                                        qsTr("Success"),
-                                        qsTr("Message sent successfully!"),
-                                        null)
-                        } else {
-                            console.error("Message send failed:",
-                                          response.message)
-                            promptDialog.show(
-                                        qsTr("Error"), qsTr(
-                                            "Failed to send message: ") + response.message,
-                                        null)
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse message response:", e)
-                        promptDialog.show(qsTr("Error"),
-                                          qsTr("Invalid response format"), null)
-                    }
-                } else {
-                    console.error("Message send request failed:", xhr.status)
-                    promptDialog.show(
-                                qsTr("Error"),
-                                qsTr("Failed to send message: Network error"),
-                                null)
-                }
-            }
-        }
-        xhr.open("POST", "http://sidtian.com:3000/send_message")
-        xhr.setRequestHeader("Content-Type", "application/json")
-        var messageData = JSON.stringify({
-                                             "userId": rootwindow.userId,
-                                             "username": rootwindow.currentUser,
-                                             "content": commentField.text,
-                                             "postId": postData.postId
-                                         })
-        xhr.send(messageData)
-        console.log("Sending message for post ID:", postData.postId)
+        console.log("Sending reply via HttpManager...")
+        httpManager.createReply(postData.postId, commentField.text)
     }
+
+
+    // function send_message() {
+    //     if (rootwindow.userId === "") {
+    //         promptDialog.show(qsTr("Error"),
+    //                           qsTr("Login to send message"), null)
+    //         return
+    //     }
+
+    //     if (commentField.text === "") {
+    //         promptDialog.show(qsTr("Error"),
+    //                           qsTr("Message cannot be empty."), null)
+    //         return
+    //     }
+
+    //     // 发送 POST 请求到 /message
+    //     var xhr = new XMLHttpRequest()
+    //     xhr.onreadystatechange = function () {
+    //         console.log("Response status:", xhr.status)
+    //         if (xhr.readyState === XMLHttpRequest.DONE) {
+    //             console.log("Raw response:", xhr.responseText) // 调试：打印原始响应
+    //             if (xhr.status === 200) {
+    //                 try {
+    //                     var response = JSON.parse(xhr.responseText)
+    //                     if (response.code === 1) {
+    //                         // console.log("Message sent:", response.message)
+    //                         // 添加到本地列表
+    //                         commentModel.append({
+    //                                                 "author": rootwindow.currentUser,
+    //                                                 "content": commentField.text,
+    //                                                 "timestamp": response.timestamp
+    //                                             })
+    //                         // 更新评论计数（动态计算）
+    //                         postData.comments = commentModel.count
+    //                         console.log(postData.comments)
+    //                         commentField.text = ""
+    //                         promptDialog.show(
+    //                                     qsTr("Success"),
+    //                                     qsTr("Message sent successfully!"),
+    //                                     null)
+    //                     } else {
+    //                         console.error("Message send failed:",
+    //                                       response.message)
+    //                         promptDialog.show(
+    //                                     qsTr("Error"), qsTr(
+    //                                         "Failed to send message: ") + response.message,
+    //                                     null)
+    //                     }
+    //                 } catch (e) {
+    //                     console.error("Failed to parse message response:", e)
+    //                     promptDialog.show(qsTr("Error"),
+    //                                       qsTr("Invalid response format"), null)
+    //                 }
+    //             } else {
+    //                 console.error("Message send request failed:", xhr.status)
+    //                 promptDialog.show(
+    //                             qsTr("Error"),
+    //                             qsTr("Failed to send message: Network error"),
+    //                             null)
+    //             }
+    //         }
+    //     }
+    //     xhr.open("POST", "http://sidtian.com:3000/send_message")
+    //     xhr.setRequestHeader("Content-Type", "application/json")
+    //     var messageData = JSON.stringify({
+    //                                          "userId": rootwindow.userId,
+    //                                          "username": rootwindow.currentUser,
+    //                                          "content": commentField.text,
+    //                                          "postId": postData.postId
+    //                                      })
+    //     xhr.send(messageData)
+    //     console.log("Sending message for post ID:", postData.postId)
+    // }
 
     function get_post() {
         if (!postData.postId) {
@@ -201,53 +266,69 @@ Page {
             return
         }
 
-        var xhr = new XMLHttpRequest()
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState === XMLHttpRequest.DONE) {
-                if (xhr.status === 200) {
-                    try {
-                        var response = JSON.parse(xhr.responseText)
-                        if (response && response.length > 0) {
-
-                            var post = response[0] // 假设返回数组，取第一个
-                            console.log(response)
-                            postData.title = post.title
-                            postData.timestamp = post.timestamp
-                            postData.star = post.star
-                            postData.comments = post.comments
-                            postData.isLocked = post.isLocked
-                            console.log("Loaded post data for ID:", postId)
-                        } else {
-                            console.error("No post data found")
-                            promptDialog.show(qsTr("Error"),
-                                              qsTr("Post not found"), null)
-                        }
-                    } catch (e) {
-                        console.error("Failed to parse post response:", e)
-                        promptDialog.show(qsTr("Error"),
-                                          qsTr("Invalid data format"), null)
-                    }
-                } else {
-                    console.error("Failed to fetch post:", xhr.status,
-                                  xhr.responseText)
-                    promptDialog.show(
-                                qsTr("Error"),
-                                qsTr("Failed to load post: Network error"),
-                                null)
-                }
-            }
-        }
-        var url = "http://sidtian.com:3000/get_post?postId=" + postData.postId
-        xhr.open("GET", url)
-        xhr.setRequestHeader("Content-Type", "application/json")
-        xhr.send()
-        console.log("Fetching post data for ID:", postId)
+        console.log("Loading post details via HttpManager")
+        httpManager.getPostDetails(postData.postId)
     }
+
+
+    // function get_post() {
+    //     if (!postData.postId) {
+    //         promptDialog.show(qsTr("Error"), qsTr("Post ID is missing"), null)
+    //         return
+    //     }
+
+    //     var xhr = new XMLHttpRequest()
+    //     xhr.onreadystatechange = function () {
+    //         if (xhr.readyState === XMLHttpRequest.DONE) {
+    //             if (xhr.status === 200) {
+    //                 try {
+    //                     var response = JSON.parse(xhr.responseText)
+    //                     if (response && response.length > 0) {
+
+    //                         var post = response[0] // 假设返回数组，取第一个
+    //                         console.log(response)
+    //                         postData.title = post.title
+    //                         postData.timestamp = post.timestamp
+    //                         postData.star = post.star
+    //                         postData.comments = post.comments
+    //                         postData.isLocked = post.isLocked
+    //                         console.log("Loaded post data for ID:", postId)
+    //                     } else {
+    //                         console.error("No post data found")
+    //                         promptDialog.show(qsTr("Error"),
+    //                                           qsTr("Post not found"), null)
+    //                     }
+    //                 } catch (e) {
+    //                     console.error("Failed to parse post response:", e)
+    //                     promptDialog.show(qsTr("Error"),
+    //                                       qsTr("Invalid data format"), null)
+    //                 }
+    //             } else {
+    //                 console.error("Failed to fetch post:", xhr.status,
+    //                               xhr.responseText)
+    //                 promptDialog.show(
+    //                             qsTr("Error"),
+    //                             qsTr("Failed to load post: Network error"),
+    //                             null)
+    //             }
+    //         }
+    //     }
+    //     var url = "http://sidtian.com:3000/get_post?postId=" + postData.postId
+    //     xhr.open("GET", url)
+    //     xhr.setRequestHeader("Content-Type", "application/json")
+    //     xhr.send()
+    //     console.log("Fetching post data for ID:", postId)
+    // }
 
     // 页面进入时发送 GET 请求到 /get_message 获取评论数据
+    // Component.onCompleted: {
+    //     get_message()
+    // }
+
     Component.onCompleted: {
-        get_message()
+        get_post()
     }
+
 
     // 根容器：使用 Item 包裹 ColumnLayout，确保居中
     Item {
